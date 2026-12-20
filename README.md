@@ -1,9 +1,14 @@
-# Launcher Gaya iOS (MVP)
-1. Buka folder ini di Android Studio (Ladybug atau lebih baru), tunggu Gradle sync.
-2. Run ke emulator/HP. Lalu: Pengaturan > Aplikasi > Aplikasi default > Aplikasi layar utama > pilih "Launcher Gaya iOS".
-3. Kembali ke launcher bawaan: pilih ulang launcher lama di menu yang sama.
-Fitur: halaman home 4x6, dock, ikon rounded-square, Pustaka Aplikasi per kategori, pencarian, tekan lama (info/copot).
+# Launcher Gaya iOS (v0.2)
 
-## Membuat APK
-- Android Studio: menu Build > Build Bundle(s) / APK(s) > Build APK(s). Hasil: app/build/outputs/apk/debug/app-debug.apk
-- Tanpa PC: unggah proyek ke repo GitHub, buka tab Actions > "Build APK" > Run workflow, lalu unduh artifact "app-debug-apk".
+Fitur:
+- Home 4x6, dock, ikon rounded-square, Pustaka Aplikasi per kategori
+- Mode edit (jiggle): tekan lama aplikasi, pilih "Edit layar utama", lalu tekan-tahan dan geser ikon untuk mengurutkan
+- Folder: di mode edit, ketuk 2+ aplikasi, lalu "Buat folder". Ketuk folder untuk membuka dan mengganti nama
+- Dock bisa diatur (maks. 4): tekan lama aplikasi, "Tambah ke Dock" / "Hapus dari Dock"
+- Geser ke bawah di layar utama: pencarian (Spotlight)
+- Gaya ikon: Normal / Gelap / Warna (tombol di bar mode edit)
+- Blur latar dialog (Android 12+) dan animasi buka aplikasi
+- Susunan tersimpan otomatis
+
+Cara pakai: build APK (Android Studio atau GitHub Actions), pasang, lalu
+Pengaturan > Aplikasi > Aplikasi default > Aplikasi layar utama > "Launcher Gaya iOS".
