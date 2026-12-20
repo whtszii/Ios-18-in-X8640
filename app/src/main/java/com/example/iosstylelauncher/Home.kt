@@ -8,21 +8,71 @@ sealed class Entry
 class AppEntry(val app: AppItem) : Entry()
 class FolderEntry(var name: String, val apps: MutableList<AppItem>) : Entry()
 
-// Menyimpan susunan layar utama (urutan, folder, dock) dan gaya ikon di SharedPreferences.
+// Menyimpan susunan layar utama, dock, aplikasi tersembunyi, hitungan buka, dan pengaturan.
 class HomeStore(ctx: Context) {
     private val sp = ctx.getSharedPreferences("home_layout", Context.MODE_PRIVATE)
     val entries = mutableListOf<Entry>()
     val dock = mutableListOf<AppItem>()
+    val hidden = HashSet<String>()
+    private val counts = HashMap<String, Int>()
+    private var knownKeys: List<String> = emptyList()
 
+    // ---- Pengaturan ----
     var iconStyle: Int
         get() = sp.getInt("style", 0)
         set(v) { sp.edit().putInt("style", v).apply() }
+    var iconSize: Int // 0 kecil, 1 sedang, 2 besar
+        get() = sp.getInt("size", 1)
+        set(v) { sp.edit().putInt("size", v).apply() }
+    var showLabels: Boolean
+        get() = sp.getBoolean("labels", true)
+        set(v) { sp.edit().putBoolean("labels", v).apply() }
+    var cols: Int
+        get() = sp.getInt("cols", 4)
+        set(v) { sp.edit().putInt("cols", v).apply() }
+    var newToLibrary: Boolean
+        get() = sp.getBoolean("newlib", false)
+        set(v) { sp.edit().putBoolean("newlib", v).apply() }
+    var blur: Boolean
+        get() = sp.getBoolean("blur", true)
+        set(v) { sp.edit().putBoolean("blur", v).apply() }
 
-    private fun key(a: AppItem) = a.component.flattenToString()
+    init {
+        try {
+            val o = JSONObject(sp.getString("counts", null) ?: "{}")
+            val it = o.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                counts[k] = o.getInt(k)
+            }
+        } catch (e: Exception) {
+            counts.clear()
+        }
+        try {
+            val h = sp.getString("hidden", null)
+            if (h != null) {
+                val arr = JSONArray(h)
+                for (i in 0 until arr.length()) hidden.add(arr.getString(i))
+            }
+        } catch (e: Exception) {
+            hidden.clear()
+        }
+    }
+
+    fun bump(key: String) {
+        counts[key] = (counts[key] ?: 0) + 1
+        val o = JSONObject()
+        for ((k, v) in counts) o.put(k, v)
+        sp.edit().putString("counts", o.toString()).apply()
+    }
+
+    // Aplikasi yang paling sering dibuka (untuk kartu "Disarankan").
+    fun topLaunched(all: List<AppItem>, n: Int): List<AppItem> =
+        all.filter { (counts[it.key] ?: 0) > 0 }.sortedByDescending { counts[it.key] ?: 0 }.take(n)
 
     // Cocokkan susunan tersimpan dengan aplikasi yang terpasang saat ini.
     fun sync(all: List<AppItem>, defaultDock: () -> List<AppItem>) {
-        val byKey = all.associateBy { key(it) }
+        val byKey = all.associateBy { it.key }
         val used = HashSet<String>()
         entries.clear()
         dock.clear()
@@ -45,7 +95,7 @@ class HomeStore(ctx: Context) {
             }
         } else {
             for (d in defaultDock()) {
-                val a = grab(key(d))
+                val a = grab(d.key)
                 if (a != null) dock.add(a)
             }
         }
@@ -76,10 +126,32 @@ class HomeStore(ctx: Context) {
             }
         }
 
-        // Aplikasi baru (belum ada di susunan) ditaruh di akhir.
-        for (a in all) {
-            if (used.add(key(a))) entries.add(AppEntry(a))
+        // Aplikasi yang sudah dikenal sebelumnya (null = peluncuran pertama).
+        var known: Set<String>? = null
+        val knownStr = sp.getString("known", null)
+        if (knownStr != null) {
+            try {
+                val arr = JSONArray(knownStr)
+                val s = HashSet<String>()
+                for (i in 0 until arr.length()) s.add(arr.getString(i))
+                known = s
+            } catch (e: Exception) {
+                known = null
+            }
         }
+
+        // Aplikasi baru: ke layar utama, atau hanya ke Pustaka Aplikasi sesuai pengaturan.
+        for (a in all) {
+            if (a.key in used) continue
+            if (a.key in hidden) continue
+            if (known != null && a.key !in known && newToLibrary) {
+                hidden.add(a.key)
+                continue
+            }
+            used.add(a.key)
+            entries.add(AppEntry(a))
+        }
+        knownKeys = all.map { it.key }
         save()
     }
 
@@ -88,35 +160,64 @@ class HomeStore(ctx: Context) {
         for (e in entries) {
             val o = JSONObject()
             when (e) {
-                is AppEntry -> { o.put("t", "a"); o.put("c", key(e.app)) }
+                is AppEntry -> { o.put("t", "a"); o.put("c", e.app.key) }
                 is FolderEntry -> {
                     o.put("t", "f"); o.put("n", e.name)
                     val ks = JSONArray()
-                    for (a in e.apps) ks.put(key(a))
+                    for (a in e.apps) ks.put(a.key)
                     o.put("c", ks)
                 }
             }
             arr.put(o)
         }
         val d = JSONArray()
-        for (a in dock) d.put(key(a))
-        sp.edit().putString("layout", arr.toString()).putString("dock", d.toString()).apply()
+        for (a in dock) d.put(a.key)
+        val h = JSONArray()
+        for (k in hidden) h.put(k)
+        val kn = JSONArray()
+        for (k in knownKeys) kn.put(k)
+        sp.edit()
+            .putString("layout", arr.toString())
+            .putString("dock", d.toString())
+            .putString("hidden", h.toString())
+            .putString("known", kn.toString())
+            .apply()
     }
 
-    // Keluarkan aplikasi dari layar utama / folder (dipakai saat dipindah ke dock).
+    fun reset() {
+        hidden.clear()
+        sp.edit().remove("layout").remove("dock").remove("hidden").remove("known").apply()
+    }
+
+    // Keluarkan aplikasi dari layar utama / folder.
     fun detach(app: AppItem) {
         val it = entries.listIterator()
         while (it.hasNext()) {
             val e = it.next()
-            if (e is AppEntry && e.app.component == app.component) {
+            if (e is AppEntry && e.app.key == app.key) {
                 it.remove()
-            } else if (e is FolderEntry && e.apps.any { a -> a.component == app.component }) {
-                e.apps.removeAll { a -> a.component == app.component }
+            } else if (e is FolderEntry && e.apps.any { a -> a.key == app.key }) {
+                e.apps.removeAll { a -> a.key == app.key }
                 if (e.apps.size <= 1) {
                     it.remove()
                     for (a in e.apps) it.add(AppEntry(a))
                 }
             }
+        }
+    }
+
+    // Sembunyikan dari layar utama (tetap ada di Pustaka Aplikasi).
+    fun hide(app: AppItem) {
+        detach(app)
+        dock.removeAll { it.key == app.key }
+        hidden.add(app.key)
+        save()
+    }
+
+    fun unhide(app: AppItem) {
+        if (hidden.remove(app.key)) {
+            entries.add(AppEntry(app))
+            save()
         }
     }
 }

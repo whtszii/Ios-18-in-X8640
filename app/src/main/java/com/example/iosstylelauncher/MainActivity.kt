@@ -2,6 +2,7 @@ package com.example.iosstylelauncher
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
@@ -26,10 +27,10 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -40,14 +41,14 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doOnTextChanged
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 
 class MainActivity : ComponentActivity() {
     companion object {
-        const val COLS = 4
         const val ROWS = 6
-        const val PAGE = COLS * ROWS
+        const val VERSION = "0.3"
     }
 
     lateinit var repo: AppRepo
@@ -58,7 +59,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var dots: DotsView
     private lateinit var dock: LinearLayout
     private lateinit var editBar: LinearLayout
-    private lateinit var styleBtn: TextView
     private lateinit var gestures: GestureDetector
     private val selected = HashSet<String>()
     private var dlg: Dialog? = null
@@ -68,6 +68,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    val cols: Int get() = store.cols
+    val page: Int get() = store.cols * ROWS
+    private val iconDp: Int get() = intArrayOf(52, 60, 68)[store.iconSize]
+
     fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,6 +80,8 @@ class MainActivity : ComponentActivity() {
         repo = AppRepo(this)
         store = HomeStore(this)
         repo.style = store.iconStyle
+        repo.setIconDp(iconDp)
+        repo.onLaunch = { store.bump(it.key) }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pager = ViewPager2(this)
@@ -90,11 +96,9 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
             setPadding(dp(8), dp(8), dp(8), dp(4))
         }
-        styleBtn = pill("") { cycleStyle() }
-        editBar.addView(styleBtn, pillLp())
         editBar.addView(pill("Buat folder") { makeFolder() }, pillLp())
+        editBar.addView(pill("Pengaturan") { showSettings() }, pillLp())
         editBar.addView(pill("Selesai") { setEdit(false) }, pillLp())
-        updateStyleLabel()
 
         root.addView(editBar, LinearLayout.LayoutParams(-1, -2))
         root.addView(pager, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -154,7 +158,7 @@ class MainActivity : ComponentActivity() {
 
     private fun rebuild() {
         val cur = if (pager.adapter == null) 0 else pager.currentItem
-        val pages = (store.entries.size + PAGE - 1) / PAGE
+        val pages = (store.entries.size + page - 1) / page
         pager.adapter = PagerAdapter(this, pages)
         pager.setCurrentItem(minOf(cur, pages), false)
         dots.pageCount = pages + 1
@@ -165,6 +169,14 @@ class MainActivity : ComponentActivity() {
     private fun buildDock() {
         dock.removeAllViews()
         for (a in store.dock) dock.addView(cell(a, false), LinearLayout.LayoutParams(0, -1, 1f))
+    }
+
+    // Simpan perubahan, tutup dialog, lalu gambar ulang.
+    private fun commit() {
+        store.save()
+        dlg?.dismiss()
+        buildDock()
+        rebuild()
     }
 
     // Dock default: telepon, pesan, browser, kamera (aplikasi default yang terpasang).
@@ -178,7 +190,7 @@ class MainActivity : ComponentActivity() {
         val pkgs = intents.mapNotNull {
             packageManager.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
         }.distinct()
-        return pkgs.mapNotNull { p -> repo.apps.firstOrNull { it.pkg == p } }.take(4)
+        return pkgs.mapNotNull { p -> repo.apps.firstOrNull { it.pkg == p && it.key == it.component.flattenToString() } }.take(4)
     }
 
     // ---------- Mode edit ----------
@@ -188,7 +200,6 @@ class MainActivity : ComponentActivity() {
         editMode = on
         selected.clear()
         editBar.visibility = if (on) View.VISIBLE else View.GONE
-        updateStyleLabel()
         rebuild()
     }
 
@@ -204,35 +215,19 @@ class MainActivity : ComponentActivity() {
 
     private fun pillLp() = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
 
-    private fun updateStyleLabel() {
-        val names = arrayOf("Normal", "Gelap", "Warna")
-        styleBtn.text = "Ikon: " + names[repo.style]
-    }
-
-    private fun cycleStyle() {
-        repo.style = (repo.style + 1) % 3
-        store.iconStyle = repo.style
-        repo.clearCache()
-        updateStyleLabel()
-        buildDock()
-        rebuild()
-    }
-
     private fun makeFolder() {
-        val picked = store.entries.filterIsInstance<AppEntry>()
-            .filter { it.app.component.flattenToString() in selected }
+        val picked = store.entries.filterIsInstance<AppEntry>().filter { it.app.key in selected }
         if (picked.size < 2) {
             Toast.makeText(this, "Ketuk minimal 2 aplikasi dulu", Toast.LENGTH_SHORT).show()
             return
         }
         val at = store.entries.indexOf(picked[0])
-        val cat = catName(picked[0].app.category)
-        val folder = FolderEntry(if (cat == "Lainnya") "Folder" else cat, picked.map { it.app }.toMutableList())
+        val g = groupName(picked[0].app)
+        val folder = FolderEntry(if (g == "Lainnya") "Folder" else g, picked.map { it.app }.toMutableList())
         store.entries.removeAll(picked.toSet())
         store.entries.add(minOf(at, store.entries.size), folder)
         selected.clear()
-        store.save()
-        rebuild()
+        commit()
     }
 
     private fun ejectFromFolder(f: FolderEntry, app: AppItem) {
@@ -244,13 +239,11 @@ class MainActivity : ComponentActivity() {
             store.entries.removeAt(i)
             for (a in f.apps) store.entries.add(i, AppEntry(a))
         }
-        store.save()
-        dlg?.dismiss()
-        rebuild()
+        commit()
     }
 
     private fun toggleDock(app: AppItem) {
-        val i = store.dock.indexOfFirst { it.component == app.component }
+        val i = store.dock.indexOfFirst { it.key == app.key }
         if (i >= 0) {
             store.dock.removeAt(i)
             store.entries.add(AppEntry(app))
@@ -260,12 +253,10 @@ class MainActivity : ComponentActivity() {
                 return
             }
             store.detach(app)
+            store.hidden.remove(app.key)
             store.dock.add(app)
         }
-        store.save()
-        dlg?.dismiss()
-        buildDock()
-        rebuild()
+        commit()
     }
 
     // Aplikasi bergoyang (jiggle) saat mode edit.
@@ -284,7 +275,7 @@ class MainActivity : ComponentActivity() {
     // Satu halaman home: grid yang bisa diurutkan dengan tekan-tahan lalu geser (mode edit).
     fun pageView(): RecyclerView {
         val rv = RecyclerView(this)
-        rv.layoutManager = object : GridLayoutManager(this, COLS) {
+        rv.layoutManager = object : GridLayoutManager(this, cols) {
             override fun canScrollVertically() = false
         }
         rv.overScrollMode = View.OVER_SCROLL_NEVER
@@ -297,11 +288,11 @@ class MainActivity : ComponentActivity() {
             override fun isLongPressDragEnabled() = true
             override fun isItemViewSwipeEnabled() = false
             override fun onMove(r: RecyclerView, vh: RecyclerView.ViewHolder, t: RecyclerView.ViewHolder): Boolean {
-                val page = (r.tag as? Int) ?: return false
+                val pg = (r.tag as? Int) ?: return false
                 val from = vh.bindingAdapterPosition
                 val to = t.bindingAdapterPosition
                 if (from < 0 || to < 0) return false
-                val base = page * PAGE
+                val base = pg * page
                 val list = store.entries
                 if (base + from >= list.size || base + to >= list.size) return false
                 val moved = list.removeAt(base + from)
@@ -339,19 +330,20 @@ class MainActivity : ComponentActivity() {
     fun cell(app: AppItem, label: Boolean = true, folder: FolderEntry? = null): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        val key = app.component.flattenToString()
         val selectable = editMode && label && folder == null
+        val showText = label && (store.showLabels || folder != null)
         if (label) minimumHeight = dp(100)
-        addView(ImageView(context).apply { setImageBitmap(repo.icon(app)) }, LinearLayout.LayoutParams(dp(60), dp(60)))
-        if (label) addView(labelView(app.label), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        val sz = dp(iconDp)
+        addView(ImageView(context).apply { setImageBitmap(repo.icon(app)) }, LinearLayout.LayoutParams(sz, sz))
+        if (showText) addView(labelView(app.label), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         if (selectable) {
-            alpha = if (key in selected) 0.4f else 1f
+            alpha = if (app.key in selected) 0.4f else 1f
             jiggle(this)
         }
         setOnClickListener {
             if (selectable) {
-                if (!selected.add(key)) selected.remove(key)
-                alpha = if (key in selected) 0.4f else 1f
+                if (!selected.add(app.key)) selected.remove(app.key)
+                alpha = if (app.key in selected) 0.4f else 1f
             } else {
                 repo.launch(app, this)
             }
@@ -365,28 +357,41 @@ class MainActivity : ComponentActivity() {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         minimumHeight = dp(100)
-        addView(ImageView(context).apply { setImageBitmap(repo.folderIcon(f.apps)) }, LinearLayout.LayoutParams(dp(60), dp(60)))
-        addView(labelView(f.name), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        val sz = dp(iconDp)
+        addView(ImageView(context).apply { setImageBitmap(repo.folderIcon(f.apps)) }, LinearLayout.LayoutParams(sz, sz))
+        if (store.showLabels) addView(labelView(f.name), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         if (editMode) jiggle(this)
         setOnClickListener { openFolder(f) }
     }
 
     private fun showMenu(anchor: View, app: AppItem, folder: FolderEntry?) {
         val pm = PopupMenu(this, anchor)
-        val inDock = store.dock.any { it.component == app.component }
+        val inDock = store.dock.any { it.key == app.key }
+        val isHidden = app.key in store.hidden
         pm.menu.add(0, 1, 0, "Edit layar utama")
         pm.menu.add(0, 2, 1, "Info aplikasi")
         pm.menu.add(0, 3, 2, "Copot pemasangan")
         pm.menu.add(0, 4, 3, if (inDock) "Hapus dari Dock" else "Tambah ke Dock")
         if (folder != null) pm.menu.add(0, 5, 4, "Keluarkan dari folder")
+        if (isHidden) pm.menu.add(0, 6, 5, "Tampilkan di layar utama")
+        else if (!inDock) pm.menu.add(0, 6, 5, "Sembunyikan dari layar utama")
+        pm.menu.add(0, 7, 6, "Pengaturan launcher")
         pm.setOnMenuItemClickListener { item ->
-            val u = Uri.parse("package:" + app.pkg)
             when (item.itemId) {
                 1 -> setEdit(true)
-                2 -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, u))
-                3 -> startActivity(Intent(Intent.ACTION_DELETE, u))
+                2 -> repo.details(app)
+                3 -> {
+                    val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:" + app.pkg))
+                    intent.putExtra(Intent.EXTRA_USER, app.info.user)
+                    startActivity(intent)
+                }
                 4 -> toggleDock(app)
                 5 -> if (folder != null) ejectFromFolder(folder, app)
+                6 -> {
+                    if (isHidden) store.unhide(app) else store.hide(app)
+                    commit()
+                }
+                7 -> showSettings()
             }
             true
         }
@@ -401,7 +406,7 @@ class MainActivity : ComponentActivity() {
         w.setLayout(-1, -1)
         w.setBackgroundDrawable(ColorDrawable(0x88111114.toInt()))
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (store.blur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             val lp = w.attributes
             lp.blurBehindRadius = 50
@@ -409,17 +414,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun newDialog(): Dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+
+    // Folder ala iPhone: nama di atas, panel membulat tembus pandang, 3x3 ikon per halaman.
     private fun openFolder(f: FolderEntry) {
         dlg?.dismiss()
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
-        val rows = (f.apps.size + COLS - 1) / COLS
-        val rv = RecyclerView(this)
-        rv.layoutManager = GridLayoutManager(this, COLS)
-        rv.adapter = ViewAdapter(this, f.apps.size, 0) { cell(f.apps[it], true, f) }
+        val d = newDialog()
+        val pages = f.apps.chunked(9)
+        val rowsOnPage = if (pages.size > 1) 3 else (f.apps.size + 2) / 3
+        val vp = ViewPager2(this)
+        vp.adapter = FolderPagerAdapter(this, f, pages)
+        val fdots = DotsView(this)
+        fdots.pageCount = pages.size
+        vp.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) { fdots.pageIndex = position }
+        })
+
         val name = EditText(this).apply {
             setText(f.name)
             setTextColor(Color.WHITE)
-            textSize = 22f
+            textSize = 26f
             gravity = Gravity.CENTER
             setSingleLine()
             background = null
@@ -427,16 +441,21 @@ class MainActivity : ComponentActivity() {
         }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(16))
-            background = GradientDrawable().apply { cornerRadius = dp(32).toFloat(); setColor(0x55FFFFFF) }
+            setPadding(dp(12), dp(16), dp(12), dp(12))
+            background = GradientDrawable().apply { cornerRadius = dp(38).toFloat(); setColor(0x66FFFFFF) }
             isClickable = true
         }
-        panel.addView(name, LinearLayout.LayoutParams(-1, -2))
-        panel.addView(rv, LinearLayout.LayoutParams(-1, minOf(rows * dp(100), dp(420))))
+        panel.addView(vp, LinearLayout.LayoutParams(-1, rowsOnPage * dp(100)))
+        if (pages.size > 1) panel.addView(fdots, LinearLayout.LayoutParams(-1, dp(20)))
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(name, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        box.addView(panel, LinearLayout.LayoutParams(-1, -2))
+
         val root = FrameLayout(this)
         root.setOnClickListener { d.dismiss() }
-        root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
-            setMargins(dp(20), dp(60), dp(20), dp(60))
+        root.addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+            setMargins(dp(24), dp(60), dp(24), dp(60))
         })
         d.setContentView(root)
         styleDialog(d)
@@ -451,52 +470,196 @@ class MainActivity : ComponentActivity() {
         }
         dlg = d
         d.show()
+        box.scaleX = 0.8f
+        box.scaleY = 0.8f
+        box.alpha = 0f
+        box.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).start()
     }
 
-    // Halaman terakhir: Pustaka Aplikasi (dikelompokkan per kategori).
+    // ---------- Pustaka Aplikasi (ala iOS 18) ----------
+
     fun libraryView(): View {
-        val groups = repo.apps.groupBy { catName(it.category) }.entries
+        val sections = ArrayList<Pair<String, List<AppItem>>>()
+        val top = store.topLaunched(repo.apps, 4)
+        if (top.isNotEmpty()) sections.add(Pair("Disarankan", top))
+        val recent = repo.apps.sortedByDescending { it.info.firstInstallTime }.take(4)
+        if (recent.isNotEmpty()) sections.add(Pair("Baru Ditambahkan", recent))
+        val groups = repo.apps.groupBy { groupName(it) }.entries
             .sortedWith(compareBy({ it.key == "Lainnya" }, { it.key }))
+        for (g in groups) sections.add(Pair(g.key, g.value))
+
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), 0) }
-        col.addView(TextView(this).apply {
-            text = "Pustaka Aplikasi"; textSize = 26f; setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD)
-        })
-        col.addView(TextView(this).apply {
-            text = "Telusuri aplikasi"; setTextColor(0xCCFFFFFF.toInt()); setPadding(dp(16), dp(10), dp(16), dp(10))
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val search = TextView(this).apply {
+            text = "Pustaka Aplikasi"
+            gravity = Gravity.CENTER
+            textSize = 15f
+            setTextColor(0xCCFFFFFF.toInt())
+            setPadding(dp(16), dp(11), dp(16), dp(11))
             background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0x40FFFFFF) }
-            setOnClickListener { showList(null, repo.apps) }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12); bottomMargin = dp(8) })
-        col.addView(RecyclerView(this).apply {
-            layoutManager = GridLayoutManager(context, 2)
-            adapter = ViewAdapter(this@MainActivity, groups.size, 0) { card(groups[it].key, groups[it].value) }
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
+            setOnClickListener { showAlphaList() }
+        }
+        val gear = TextView(this).apply {
+            text = "\u2699"
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), 0, dp(4), 0)
+            setOnClickListener { showSettings() }
+        }
+        head.addView(search, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(gear, LinearLayout.LayoutParams(-2, -2))
+        col.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val rv = RecyclerView(this)
+        rv.layoutManager = GridLayoutManager(this, 2)
+        rv.adapter = ViewAdapter(this, sections.size, 0) { card(sections[it].first, sections[it].second) }
+        col.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
         return col
     }
 
-    private fun card(title: String, apps: List<AppItem>): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(8), dp(8), dp(8), dp(8))
-        addView(GridLayout(context).apply {
-            columnCount = 2
+    // Kartu kategori: 3 ikon penuh + 1 kelompok mini 2x2 (ketuk untuk membuka seluruh kategori).
+    private fun card(title: String, apps: List<AppItem>): View {
+        val itemW = (resources.displayMetrics.widthPixels - dp(32)) / 2
+        val panelW = itemW - dp(16)
+        val slot = (panelW - dp(20)) / 2
+        val iconSz = slot - dp(10)
+
+        val slots = ArrayList<View>()
+        val lead = if (apps.size <= 4) apps else apps.take(3)
+        for (a in lead) slots.add(iconSlot(a, slot, iconSz))
+        if (apps.size > 4) slots.add(clusterSlot(apps.drop(3), slot, iconSz, title))
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(10), dp(10), dp(10))
             background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(0x40FFFFFF) }
-            apps.take(4).forEach {
-                addView(ImageView(context).apply { setImageBitmap(repo.icon(it)) }, GridLayout.LayoutParams().apply {
-                    width = dp(44); height = dp(44); setMargins(dp(5), dp(5), dp(5), dp(5))
-                })
+            setOnClickListener { showList(title, apps) }
+        }
+        for (r in 0 until 2) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0 until 2) {
+                val i = r * 2 + c
+                row.addView(if (i < slots.size) slots[i] else View(this), LinearLayout.LayoutParams(slot, slot))
             }
-        })
-        addView(TextView(context).apply { text = title; setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER })
-        setOnClickListener { showList(title, apps) }
+            panel.addView(row, LinearLayout.LayoutParams(-2, -2))
+        }
+        val tv = TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            addView(panel, LinearLayout.LayoutParams(panelW, -2))
+            addView(tv, LinearLayout.LayoutParams(panelW, -2).apply { topMargin = dp(4) })
+        }
+    }
+
+    private fun iconSlot(app: AppItem, slot: Int, iconSz: Int): View {
+        val fl = FrameLayout(this)
+        fl.addView(ImageView(this).apply { setImageBitmap(repo.icon(app)) }, FrameLayout.LayoutParams(iconSz, iconSz, Gravity.CENTER))
+        fl.setOnClickListener { repo.launch(app, fl) }
+        fl.setOnLongClickListener { showMenu(fl, app, null); true }
+        return fl
+    }
+
+    private fun clusterSlot(apps: List<AppItem>, slot: Int, iconSz: Int, title: String): View {
+        val fl = FrameLayout(this)
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val mini = iconSz / 2 - dp(2)
+        val four = apps.take(4)
+        for (r in 0 until 2) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0 until 2) {
+                val i = r * 2 + c
+                if (i < four.size) {
+                    row.addView(ImageView(this).apply { setImageBitmap(repo.icon(four[i])) },
+                        LinearLayout.LayoutParams(mini, mini).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
+                } else {
+                    row.addView(View(this), LinearLayout.LayoutParams(mini, mini).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
+                }
+            }
+            grid.addView(row)
+        }
+        fl.addView(grid, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        fl.setOnClickListener { showList(title, apps) }
+        return fl
+    }
+
+    // Pencarian Pustaka Aplikasi: daftar A-Z dengan ikon dan nama.
+    private fun showAlphaList() {
+        dlg?.dismiss()
+        val d = newDialog()
+        val rv = RecyclerView(this)
+        rv.layoutManager = LinearLayoutManager(this)
+        fun fill(q: String) {
+            val items = ArrayList<Any>()
+            var last = ""
+            for (a in repo.apps) {
+                if (q.isNotEmpty() && !a.label.contains(q, true)) continue
+                val first = a.label.take(1).uppercase()
+                val ch = if (first.isNotEmpty() && first[0].isLetter()) first else "#"
+                if (ch != last) { items.add(ch); last = ch }
+                items.add(a)
+            }
+            rv.adapter = ViewAdapter(this, items.size, 0) { i ->
+                val x = items[i]
+                if (x is AppItem) listRow(x) else headerRow(x.toString())
+            }
+        }
+        fill("")
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(56), dp(16), 0) }
+        col.addView(EditText(this).apply {
+            hint = "Pustaka Aplikasi"
+            setTextColor(Color.WHITE)
+            setHintTextColor(0x99FFFFFF.toInt())
+            setSingleLine()
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0x40FFFFFF) }
+            doOnTextChanged { t, _, _, _ -> fill(t.toString()) }
+            requestFocus()
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        col.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
+        d.setContentView(col)
+        styleDialog(d)
+        d.window?.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        )
+        d.setOnDismissListener { if (dlg === d) dlg = null }
+        dlg = d
+        d.show()
+    }
+
+    private fun headerRow(t: String): View = TextView(this).apply {
+        text = t
+        textSize = 14f
+        setTextColor(0x99FFFFFF.toInt())
+        setPadding(dp(4), dp(14), dp(4), dp(4))
+    }
+
+    private fun listRow(app: AppItem): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(4), dp(8), dp(4), dp(8))
+        addView(ImageView(context).apply { setImageBitmap(repo.icon(app)) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        addView(TextView(context).apply {
+            text = app.label
+            textSize = 17f
+            setTextColor(Color.WHITE)
+        }, LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(14) })
+        setOnClickListener { repo.launch(app, this) }
+        setOnLongClickListener { showMenu(this, app, null); true }
     }
 
     // title == null berarti mode pencarian (Spotlight).
     fun showList(title: String?, apps: List<AppItem>) {
         dlg?.dismiss()
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = newDialog()
         val rv = RecyclerView(this)
-        rv.layoutManager = GridLayoutManager(this, COLS)
+        rv.layoutManager = GridLayoutManager(this, cols)
         fun fill(l: List<AppItem>) { rv.adapter = ViewAdapter(this@MainActivity, l.size, 0) { cell(l[it]) } }
         fill(apps)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(56), dp(16), 0) }
@@ -512,7 +675,9 @@ class MainActivity : ComponentActivity() {
                 requestFocus()
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         } else {
-            col.addView(TextView(this).apply { text = title; textSize = 24f; setTextColor(Color.WHITE) })
+            col.addView(TextView(this).apply {
+                text = title; textSize = 24f; setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD)
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
         col.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
         d.setContentView(col)
@@ -520,6 +685,108 @@ class MainActivity : ComponentActivity() {
         var mode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         if (title == null) mode = mode or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
         d.window?.setSoftInputMode(mode)
+        d.setOnDismissListener { if (dlg === d) dlg = null }
+        dlg = d
+        d.show()
+    }
+
+    // ---------- Pengaturan ----------
+
+    private fun applySettings() {
+        repo.setIconDp(iconDp)
+        repo.clearCache()
+        buildDock()
+        rebuild()
+    }
+
+    private fun showSettings() {
+        dlg?.dismiss()
+        val d = newDialog()
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        fun row(title: String, value: () -> String, tap: () -> Unit) {
+            val t = TextView(this)
+            t.text = title
+            t.textSize = 16f
+            t.setTextColor(Color.WHITE)
+            val v = TextView(this)
+            v.text = value()
+            v.textSize = 15f
+            v.setTextColor(0xCCFFFFFF.toInt())
+            val r = LinearLayout(this)
+            r.orientation = LinearLayout.HORIZONTAL
+            r.gravity = Gravity.CENTER_VERTICAL
+            r.setPadding(dp(8), dp(14), dp(8), dp(14))
+            r.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(v, LinearLayout.LayoutParams(-2, -2))
+            r.setOnClickListener { tap(); v.text = value() }
+            list.addView(r, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        row("Gaya ikon", { arrayOf("Normal", "Gelap", "Warna")[repo.style] }) {
+            repo.style = (repo.style + 1) % 3
+            store.iconStyle = repo.style
+            applySettings()
+        }
+        row("Ukuran ikon", { arrayOf("Kecil", "Sedang", "Besar")[store.iconSize] }) {
+            store.iconSize = (store.iconSize + 1) % 3
+            applySettings()
+        }
+        row("Nama aplikasi", { if (store.showLabels) "Tampil" else "Sembunyi" }) {
+            store.showLabels = !store.showLabels
+            applySettings()
+        }
+        row("Kolom layar utama", { store.cols.toString() }) {
+            store.cols = if (store.cols == 4) 5 else 4
+            applySettings()
+        }
+        row("Aplikasi baru", { if (store.newToLibrary) "Pustaka saja" else "Layar utama" }) {
+            store.newToLibrary = !store.newToLibrary
+        }
+        row("Blur latar", { if (store.blur) "Aktif" else "Mati" }) {
+            store.blur = !store.blur
+        }
+        row("Atur ulang layar utama", { "\u203A" }) {
+            AlertDialog.Builder(this)
+                .setTitle("Atur ulang layar utama?")
+                .setMessage("Folder, urutan ikon, dock, dan aplikasi tersembunyi akan dikembalikan ke awal.")
+                .setPositiveButton("Atur ulang") { _, _ ->
+                    store.reset()
+                    d.dismiss()
+                    refresh()
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+        }
+        row("Jadikan launcher default", { "\u203A" }) {
+            try { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) } catch (e: Exception) { }
+        }
+        row("Versi", { VERSION }) { }
+
+        val title = TextView(this).apply {
+            text = "Pengaturan Launcher"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+        }
+        val scroll = ScrollView(this)
+        scroll.addView(list)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(16), dp(14), dp(12))
+            background = GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(0x66FFFFFF) }
+            isClickable = true
+        }
+        panel.addView(title)
+        panel.addView(scroll, LinearLayout.LayoutParams(-1, -2))
+        val root = FrameLayout(this)
+        root.setOnClickListener { d.dismiss() }
+        root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+            setMargins(dp(20), dp(60), dp(20), dp(60))
+        })
+        d.setContentView(root)
+        styleDialog(d)
         d.setOnDismissListener { if (dlg === d) dlg = null }
         dlg = d
         d.show()
@@ -555,10 +822,29 @@ class PagerAdapter(private val a: MainActivity, private val pageCount: Int) :
         if (position < pageCount) {
             val rv = h.itemView as RecyclerView
             rv.tag = position
-            val start = position * MainActivity.PAGE
-            val n = (a.store.entries.size - start).coerceIn(0, MainActivity.PAGE)
+            val start = position * a.page
+            val n = (a.store.entries.size - start).coerceIn(0, a.page)
             rv.adapter = ViewAdapter(a, n, MainActivity.ROWS) { a.entryCell(a.store.entries[start + it]) }
         }
+    }
+}
+
+// Halaman-halaman isi folder (3 kolom, 9 ikon per halaman).
+class FolderPagerAdapter(private val a: MainActivity, private val f: FolderEntry, private val pages: List<List<AppItem>>) :
+    RecyclerView.Adapter<FolderPagerAdapter.FH>() {
+    class FH(v: RecyclerView) : RecyclerView.ViewHolder(v)
+    override fun getItemCount() = pages.size
+    override fun onCreateViewHolder(p: ViewGroup, t: Int): FH {
+        val rv = RecyclerView(a)
+        rv.layoutManager = object : GridLayoutManager(a, 3) {
+            override fun canScrollVertically() = false
+        }
+        rv.layoutParams = ViewGroup.LayoutParams(-1, -1)
+        return FH(rv)
+    }
+    override fun onBindViewHolder(h: FH, i: Int) {
+        val l = pages[i]
+        (h.itemView as RecyclerView).adapter = ViewAdapter(a, l.size, 0) { a.cell(l[it], true, f) }
     }
 }
 

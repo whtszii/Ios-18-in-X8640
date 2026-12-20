@@ -17,48 +17,79 @@ import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Process
 import android.os.UserHandle
+import android.os.UserManager
 import android.util.LruCache
 import android.view.View
 
-class AppItem(val label: String, val info: LauncherActivityInfo) {
+// key unik per aplikasi (komponen + profil). Aplikasi profil utama memakai key tanpa akhiran.
+class AppItem(val label: String, val info: LauncherActivityInfo, val key: String) {
     val component: ComponentName get() = info.componentName
     val pkg: String get() = info.componentName.packageName
     val category: Int get() = info.applicationInfo.category
 }
 
-fun catName(c: Int) = when (c) {
+private val utilityWords = listOf(
+    "calculator", "clock", "settings", "contacts", "dialer", "phone", "camera", "filemanager",
+    "files", "weather", "notes", "recorder", "gallery", "compass", "torch", "flashlight",
+    "calendar", "messaging", "mms", "sms"
+)
+
+// Pengelompokan Pustaka Aplikasi ala iOS.
+fun groupName(a: AppItem): String = when (a.category) {
     ApplicationInfo.CATEGORY_SOCIAL -> "Sosial"
     ApplicationInfo.CATEGORY_GAME -> "Permainan"
-    ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_IMAGE -> "Foto & Video"
-    ApplicationInfo.CATEGORY_AUDIO -> "Musik"
-    ApplicationInfo.CATEGORY_NEWS -> "Berita"
-    ApplicationInfo.CATEGORY_MAPS -> "Peta"
-    ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Produktivitas"
-    else -> "Lainnya"
+    ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_AUDIO -> "Hiburan"
+    ApplicationInfo.CATEGORY_IMAGE -> "Kreativitas"
+    ApplicationInfo.CATEGORY_NEWS -> "Informasi & Bacaan"
+    ApplicationInfo.CATEGORY_MAPS -> "Perjalanan"
+    ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Produktivitas & Keuangan"
+    else -> if (utilityWords.any { a.pkg.contains(it, true) }) "Utilitas" else "Lainnya"
 }
 
 class AppRepo(private val ctx: Context) {
     private val la = ctx.getSystemService(LauncherApps::class.java)
-    private val cache = LruCache<String, Bitmap>(150)
-    private val px = (60 * ctx.resources.displayMetrics.density).toInt()
+    private val um = ctx.getSystemService(UserManager::class.java)
+    private val cache = LruCache<String, Bitmap>(200)
+    private var px = (60 * ctx.resources.displayMetrics.density).toInt()
     var apps: List<AppItem> = emptyList()
         private set
 
     // 0 = normal, 1 = gelap, 2 = berwarna (tinted)
     var style = 0
 
+    // Dipanggil setiap aplikasi dibuka (untuk kartu "Disarankan").
+    var onLaunch: ((AppItem) -> Unit)? = null
+
+    fun setIconDp(dp: Int) {
+        px = (dp * ctx.resources.displayMetrics.density).toInt()
+        cache.evictAll()
+    }
+
     fun clearCache() = cache.evictAll()
 
+    // Memuat aplikasi dari SEMUA profil (utama, kerja, clone/dual apps).
     fun load() {
-        apps = la.getActivityList(null, Process.myUserHandle())
-            .filter { it.componentName.packageName != ctx.packageName }
-            .map { AppItem(it.label.toString(), it) }
-            .sortedBy { it.label.lowercase() }
+        val me = Process.myUserHandle()
+        val list = ArrayList<AppItem>()
+        val users = try { la.profiles } catch (e: Exception) { listOf(me) }
+        for (u in users) {
+            try {
+                val suffix = if (u == me) "" else "@" + um.getSerialNumberForUser(u)
+                for (i in la.getActivityList(null, u)) {
+                    if (i.componentName.packageName == ctx.packageName) continue
+                    list.add(AppItem(i.label.toString(), i, i.componentName.flattenToString() + suffix))
+                }
+            } catch (e: Exception) {
+                // Profil terkunci atau tidak bisa dibaca: lewati.
+            }
+        }
+        apps = list.sortedBy { it.label.lowercase() }
         cache.evictAll()
     }
 
     // Jika src diberikan, aplikasi dibuka dengan animasi membesar dari ikon (seperti iOS).
     fun launch(app: AppItem, src: View? = null) {
+        onLaunch?.invoke(app)
         try {
             val opts = if (src != null && src.width > 0)
                 ActivityOptions.makeScaleUpAnimation(src, 0, 0, src.width, src.height).toBundle()
@@ -66,6 +97,14 @@ class AppRepo(private val ctx: Context) {
             la.startMainActivity(app.component, app.info.user, null, opts)
         } catch (e: Exception) {
             // Aplikasi dinonaktifkan atau tidak bisa dibuka: abaikan.
+        }
+    }
+
+    fun details(app: AppItem) {
+        try {
+            la.startAppDetailsActivity(app.component, app.info.user, null, null)
+        } catch (e: Exception) {
+            // Abaikan.
         }
     }
 
@@ -80,13 +119,12 @@ class AppRepo(private val ctx: Context) {
     }
 
     fun icon(app: AppItem): Bitmap {
-        val key = app.component.flattenToString()
-        return cache.get(key) ?: render(app).also { cache.put(key, it) }
+        return cache.get(app.key) ?: render(app).also { cache.put(app.key, it) }
     }
 
     // Ikon folder: kotak transparan berisi pratinjau 3x3 ikon di dalamnya.
     fun folderIcon(apps: List<AppItem>): Bitmap {
-        val key = "folder:" + style + ":" + apps.joinToString(",") { it.component.flattenToString() }
+        val key = "folder:" + style + ":" + apps.joinToString(",") { it.key }
         return cache.get(key) ?: renderFolder(apps).also { cache.put(key, it) }
     }
 

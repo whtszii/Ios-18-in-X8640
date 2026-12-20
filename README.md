@@ -1,14 +1,11 @@
-# Launcher Gaya iOS (v0.2)
+# Launcher Gaya iOS (v0.3)
 
-Fitur:
-- Home 4x6, dock, ikon rounded-square, Pustaka Aplikasi per kategori
-- Mode edit (jiggle): tekan lama aplikasi, pilih "Edit layar utama", lalu tekan-tahan dan geser ikon untuk mengurutkan
-- Folder: di mode edit, ketuk 2+ aplikasi, lalu "Buat folder". Ketuk folder untuk membuka dan mengganti nama
-- Dock bisa diatur (maks. 4): tekan lama aplikasi, "Tambah ke Dock" / "Hapus dari Dock"
-- Geser ke bawah di layar utama: pencarian (Spotlight)
-- Gaya ikon: Normal / Gelap / Warna (tombol di bar mode edit)
-- Blur latar dialog (Android 12+) dan animasi buka aplikasi
-- Susunan tersimpan otomatis
+- Semua aplikasi dari semua profil (utama, kerja, clone/dual apps)
+- Pengaturan launcher: gaya ikon, ukuran ikon, nama aplikasi, kolom 4/5, aplikasi baru (layar utama / Pustaka saja), blur, atur ulang
+  (buka lewat tekan-lama aplikasi > Pengaturan launcher, tombol di bar mode edit, atau ikon gerigi di Pustaka Aplikasi)
+- Pustaka Aplikasi ala iOS 18: kartu Disarankan, Baru Ditambahkan, dan kategori; pencarian A-Z
+- Folder ala iPhone: nama di atas, panel membulat, 3x3 ikon per halaman
+- Mode edit (jiggle), urut ikon, buat folder, dock, sembunyikan/tampilkan di layar utama
+- Geser ke bawah di layar utama: pencarian
 
-Cara pakai: build APK (Android Studio atau GitHub Actions), pasang, lalu
-Pengaturan > Aplikasi > Aplikasi default > Aplikasi layar utama > "Launcher Gaya iOS".
+Pasang: Pengaturan > Aplikasi > Aplikasi default > Aplikasi layar utama > "Launcher Gaya iOS".
