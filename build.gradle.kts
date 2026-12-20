@@ -3,10 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "com.example.iosstylelauncher"
+    namespace = "com.zizi.iosstylelauncher"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.example.iosstylelauncher"
+        applicationId = "com.zizi.iosstylelauncher"
         minSdk = 26
         targetSdk = 35
         versionCode = 4
