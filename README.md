@@ -1,4 +1,4 @@
-# Launcher Gaya iOS (v0.4)
+# Launcher Gaya iOS (v0.4, desain iOS 18)
 
 **Layar & navigasi**
 - Tampilan Hari Ini (widget) di kiri halaman utama → halaman utama → Pustaka Aplikasi di kanan. Geser kiri/kanan; transisi halus (fade + skala).
